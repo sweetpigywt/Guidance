@@ -39,19 +39,19 @@ jobs:
           python3 - <<'PYEOF'
           import pathlib
           f = pathlib.Path('upstream/mobile/ios/MusicDock.swift')
-          s = f.read_text()
-          old = """                let a = parts(tag), b = parts(current)
-                  let newer = (0..<max(a.count,b.count)).map { (a.indices.contains($0) ? a[$0] : 0, b.indices.contains($0) ? b[$0] : 0) }
-                      .first { $0.0 != $0.1 }.map { $0.0 > $0.1 } ?? false"""
-          new = """                let a = parts(tag), b = parts(current)
-                  var newer = false
-                  for i in 0..<max(a.count,b.count) {
-                      let x = a.indices.contains(i) ? a[i] : 0
-                      let y = b.indices.contains(i) ? b[i] : 0
-                      if x != y { newer = x > y; break }
-                  }"""
-          assert old in s, 'pattern not found'
-          f.write_text(s.replace(old, new))
+          lines = f.read_text().splitlines()
+          idx = [i for i, l in enumerate(lines) if 'let newer =' in l]
+          assert len(idx) == 1, idx
+          i = idx[0]
+          indent = ' ' * 16
+          new = [indent + 'var newer = false',
+                 indent + 'for i in 0..<max(a.count,b.count) {',
+                 indent + '    let x = a.indices.contains(i) ? a[i] : 0',
+                 indent + '    let y = b.indices.contains(i) ? b[i] : 0',
+                 indent + '    if x != y { newer = x > y; break }',
+                 indent + '}']
+          lines[i:i+2] = new
+          f.write_text('\n'.join(lines) + '\n')
           print('patched')
           PYEOF
 
