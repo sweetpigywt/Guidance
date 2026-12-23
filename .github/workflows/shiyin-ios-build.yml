@@ -1,0 +1,76 @@
+name: ShiYin iOS unsigned IPA trial
+
+on:
+  push:
+    branches: [shiyin-ios-build]
+    paths: [".github/workflows/shiyin-ios-build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shiyin-ios-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Show Xcode versions and select newest
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "Selecting $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun swiftc --version
+
+      - name: Clone upstream ShiYin at pinned commit
+        run: |
+          git clone --filter=blob:none https://github.com/anson55sky/MusicDockAndroid.git upstream
+          cd upstream
+          git checkout 5adf69f6183f3bc03d2c2006690e0dc1c0c5909d
+          git log -1 --format='%H %ci %s'
+
+      - name: Run upstream core tests
+        continue-on-error: true
+        working-directory: upstream/mobile/ios
+        run: |
+          mkdir -p build
+          xcrun swiftc -swift-version 5 -parse-as-library Sources.swift Account.swift ../tests/CoreTests.swift -o build/CoreTests
+          ./build/CoreTests
+
+      - name: Build unsigned device app
+        working-directory: upstream/mobile/ios
+        run: |
+          xcodebuild -project MusicDock.xcodeproj -scheme MusicDock -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox' build
+
+      - name: Package unsigned IPA and verify structure
+        working-directory: upstream/mobile/ios
+        run: |
+          app=build/DerivedData/Build/Products/Release-iphoneos/MusicDock.app
+          test -f "$app/MusicDock"
+          rm -rf Payload ShiYin-2.2.1-unsigned.ipa
+          mkdir Payload
+          cp -R "$app" Payload/
+          zip -qry ShiYin-2.2.1-unsigned.ipa Payload
+          ls -lh ShiYin-2.2.1-unsigned.ipa
+          shasum -a 256 ShiYin-2.2.1-unsigned.ipa
+          file Payload/MusicDock.app/MusicDock
+          lipo -info Payload/MusicDock.app/MusicDock || true
+          plutil -p Payload/MusicDock.app/Info.plist | grep -E 'CFBundleDisplayName|CFBundleIdentifier|CFBundleShortVersionString|MinimumOSVersion' -A1
+          plutil -p Payload/MusicDock.app/Info.plist | grep -A2 UIBackgroundModes
+          unzip -l ShiYin-2.2.1-unsigned.ipa | head -30
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShiYin-unsigned-ipa
+          path: upstream/mobile/ios/ShiYin-2.2.1-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error
